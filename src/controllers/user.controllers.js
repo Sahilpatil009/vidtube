@@ -85,39 +85,48 @@ const registerUser = asyncHandler( async(req, res) => {
 
 const generateAccessAndRefreshToken = async (userId) => {
     try {
-        const user = await User.findById(userId)
-    
-        if(!user) {
-            return new ApiError(404, "User not found for generating acess and refresh token")
+        const user = await User.findById(userId);
+
+        if (!user) {
+            throw new ApiError(404, "User not found");
         }
-    
+
         const accessToken = user.generateAccessToken();
         const refreshToken = user.generateRefreshToken();
-    
-        user.refreshToken = refreshToken
-        await user.save({validateBeforeSave: false})
-    
-        return {accessToken, refreshToken}
+
+        console.log("ACCESS:", accessToken);
+        console.log("REFRESH:", refreshToken);
+
+        user.refreshToken = refreshToken;
+        await user.save({ validateBeforeSave: false });
+
+        return { accessToken, refreshToken };
+
     } catch (error) {
-        return new ApiError(500, "Something went wrong while generating access and refresh token")
+        console.log("ERROR:", error);
+        throw new ApiError(500, "Something went wrong while generating tokens");
     }
-}
+};
 
 const loginUser = asyncHandler( async (req, res) => {
     // get data from body
 
     const {email, username, password} = req.body
 
-    if(!email) {
-        throw new ApiError(400, "Email is required")
+    if(!email || username) {
+        throw new ApiError(400, "Email or Username is required")
     }
 
-    const user = User.findOne({                          // I want to find user either based on username or email
+    const user = await User.findOne({                          // I want to find user either based on username or email
         $or: [{username}, {email}]
     })
 
     if(!user) {
         throw new ApiError(404, "User not found")
+    }
+
+    if (!password) {
+        throw new ApiError(400, "Password is required");
     }
 
     const isPasswordValid = await user.isPasswordCorrect(password)
@@ -143,11 +152,11 @@ const loginUser = asyncHandler( async (req, res) => {
         .status(200)
         .cookie("accessToken", accessToken, options)
         .cookie("refreshToken", refreshToken, options)
-        .json(200, loggedInUser, "User logged in successfully")
+        .json(new ApiResponse(200, loggedInUser, "User logged in successfully"))
 })
 
 const refreshAccessToken = asyncHandler(async(req, res)=>{
-    const incomingRefreshToken = req.cookies.refreshToken || req.body.refreshToken
+    const incomingRefreshToken = req.cookie?.refreshToken || req.body?.refreshToken
 
     if(!incomingRefreshToken) {
         throw new ApiError(401, "Refresh token is required")
@@ -156,7 +165,7 @@ const refreshAccessToken = asyncHandler(async(req, res)=>{
     try {
         const decodedToken = jwt.verify(incomingRefreshToken, process.env.REFRESH_TOKEN_SECRET)
 
-        const user = await User.findOne(decodedToken?._id)
+        const user = await User.findById(decodedToken?._id)
 
         if(!user) {
             throw new ApiError(404, "Invalid refresh token")
@@ -173,6 +182,9 @@ const refreshAccessToken = asyncHandler(async(req, res)=>{
 
         const {accessToken, refreshToken: newRefreshToken} = await generateAccessAndRefreshToken(user._id)
         
+        user.refreshToken = newRefreshToken;
+        await user.save({validateBeforeSave: false});
+        
         return res  
             .status(200)
             .cookie("accessToken", accessToken, options)
@@ -180,16 +192,16 @@ const refreshAccessToken = asyncHandler(async(req, res)=>{
             .json(new ApiResponse(200, {accessToken, refreshToken: newRefreshToken}, "Access token refreshed successfully"))
 
     } catch (error) {
-        throw new ApiError(500, "Something went wrong while refreshing access token")
+        throw new ApiError(401, "Invalid or expired refresh token")
     }
 })
 
 const logoutUser = asyncHandler(async (req, res) => {
     await User.findByIdAndUpdate(
-        req.user._id,
+        req.user?._id,
         {
             $set: {
-                refreshToken: undefined,
+                refreshToken: null,
             }
         },
         {
@@ -206,7 +218,7 @@ const logoutUser = asyncHandler(async (req, res) => {
         .status(200)
         .clearCookie("accessToken", options)
         .clearCookie("refreshToken", options)
-        json(new ApiResponse(200,{}, "User logged out successfully"))
+        .json(new ApiResponse(200,{}, "User logged out successfully"))
 })
 
 const changeCurrentPassword = asyncHandler(async (req, res) => {
@@ -228,28 +240,38 @@ const changeCurrentPassword = asyncHandler(async (req, res) => {
 })
 
 const getCurrentUser = asyncHandler(async (req, res) => {
-    return res(200).json(new ApiResponse(200, req.user, "Current user details"))
+    return res.json(new ApiResponse(200, req.user, "Current user details"))
 })
 
 const updateAccountDetails = asyncHandler(async (req, res) => {
-    const {fullName, email} = req.body
+    const { fullName, email } = req.body;
 
-    if(!fullName || !email) {
-        throw new ApiResponse(400, "Fullname and email are required")
+    if (!fullName || !email) {
+        throw new ApiError(400, "Fullname or email are required");
     }
 
-    const user = User.findByIdAndUpdate(
+    const user = await User.findByIdAndUpdate(
         req.user?._id,
         {
             $set: {
                 fullName,
                 email
             }
-        },{new:true}
-    ).select("-password -refreshToken")
+        },
+        {
+            returnDocument: "after",
+            runValidators: true
+        }
+    ).select("-password -refreshToken");
 
-    return res(200).status(200).json(new ApiResponse(200, user, "Account details updated successfully"))
-})
+    if (!user) {
+        throw new ApiError(404, "User not found");
+    }
+
+    return res
+        .status(200)
+        .json(new ApiResponse(200, user, "Account details updated successfully"));
+});
 
 const updatUserAvatar = asyncHandler(async (req, res) => {
     const avatarLocalPath = req.file?.path
