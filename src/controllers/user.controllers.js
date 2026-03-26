@@ -259,7 +259,7 @@ const updateAccountDetails = asyncHandler(async (req, res) => {
             }
         },
         {
-            returnDocument: "after",
+            new: true,
             runValidators: true
         }
     ).select("-password -refreshToken");
@@ -280,19 +280,19 @@ const updatUserAvatar = asyncHandler(async (req, res) => {
         throw new ApiError(400, "File is required")
     }
 
-    const avatar = uploadCloudinary(avatarLocalPath)
+    const avatar = await uploadCloudinary(avatarLocalPath)
 
-    if(!avatar.url) {
-        throw new ApiResponse(500, "Something wen wrong while uploading avatar")
+    if(!avatar || !avatar.url) {
+        throw new ApiError(500, "Something wen wrong while uploading avatar")
     }
 
-    const user = User.findByIdAndUpdate(
+    const user = await User.findByIdAndUpdate(
         req.user?._id,
         {
             $set: {
                 avatar: avatar.url
             }
-        },{new: true}
+        },{returnDocument: 'after'}
     ).select("-password -refreshToken")
 
     return res.status(200).json(new ApiResponse(200, user, "Avatar updated successfully"))
@@ -305,19 +305,19 @@ const updateCoverImage = asyncHandler(async (req, res) => {
         throw new ApiError(400, "File is required")
     }
     
-    const coverImage = uploadCloudinary(coverImageLocalPath)
+    const coverImage = await uploadCloudinary(coverImageLocalPath)
     
-    if(!coverImage.url) {
-        throw new ApiResponse(500, "Something wen wrong while uploading avatar")
+    if(!coverImage || !coverImage.url) {
+        throw new ApiError(500, "Something went wrong while uploading cover image")
     }
     
-    const user = User.findByIdAndUpdate(
+    const user = await User.findByIdAndUpdate(
         req.user?._id,
         {
             $set: {
                 coverImage: coverImage.url
             }
-        },{new: true}
+        },{returnDocument: 'after'}
     ).select("-password -refreshToken")
     
     return res.status(200).json(new ApiResponse(200, user, "Cover Image updated successfully"))
@@ -393,7 +393,7 @@ const getUserChannelProfile = asyncHandler(async (req, res) => {
 const getWatchHistory = asyncHandler(async (req, res) => {
     const user = await User.aggregate([
         {
-            $match: {user: new mongoose.Types.ObjectId(req.user?._id)}
+            $match: {_id: new mongoose.Types.ObjectId(req.user?._id)}
         },
         {
             $lookup: {
@@ -428,17 +428,14 @@ const getWatchHistory = asyncHandler(async (req, res) => {
                     }
                 ]
             }
-        },
-        {
-
         }
     ])
 
-    if(!user) {
+    if(!user || user.length === 0) {
         throw new ApiError(404, "User not found")
     }
 
-    return res.status(200).json(new ApiResponse(200, user[0]?.watchHistory, "Watch history fetched successfully"))
+    return res.status(200).json(new ApiResponse(200, user[0]?.watchHistory || [], "Watch history fetched successfully"))
 })
 
 
